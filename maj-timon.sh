@@ -80,8 +80,9 @@ Modes :
   --check                 ne change rien : dit s'il y a une mise à jour et ce qui serait fait
   --dry-run               simulation complète : vérifie tout, télécharge et vérifie le paquet,
                           simule apt (apt-get -s), n'installe ni ne bascule rien
-  --accept-new-installer  enregistre le dernier install.sh téléchargé (install.sh.candidat,
-                          après relecture) comme nouvelle référence, puis s'arrête
+  --accept-new-installer SHA256
+                          enregistre install.sh.candidat comme référence, seulement si son
+                          SHA-256 est celui que vous avez relu (affiché par le script)
   -h, --help              cette aide
 
 Options (priorité sur maj-timon.conf) :
@@ -97,7 +98,7 @@ EOF
 }
 
 # --- Options -------------------------------------------------------------------
-MODE=normal
+MODE=normal ACCEPT_SHA=
 OPT_USER= OPT_UNIT= OPT_HOME= OPT_PORT= OPT_CHANNEL= FORCE_MISSIONS=0
 need_arg() { [ $# -ge 2 ] && [ -n "$2" ] || { usage >&2; die $E_USAGE "l'option $1 attend une valeur"; }; }
 set_mode() { [ "$MODE" = normal ] || die $E_USAGE "un seul mode à la fois (--check, --dry-run, --accept-new-installer)"; MODE=$1; }
@@ -105,7 +106,8 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --check) set_mode check ;;
     --dry-run) set_mode dryrun ;;
-    --accept-new-installer) set_mode accept ;;
+    --accept-new-installer) need_arg "$@"; set_mode accept; ACCEPT_SHA=$2; shift ;;
+    --accept-new-installer=*) set_mode accept; ACCEPT_SHA=${1#*=} ;;
     --user) need_arg "$@"; OPT_USER=$2; shift ;;
     --user=*) OPT_USER=${1#*=} ;;
     --unit) need_arg "$@"; OPT_UNIT=$2; shift ;;
@@ -211,6 +213,12 @@ case "$WANT_PORT" in ''|[1-9]|[1-9][0-9]|[1-9][0-9][0-9]|[1-9][0-9][0-9][0-9]|[1
 [ -z "$WANT_PORT" ] || [ "$WANT_PORT" -le 65535 ] || die $E_USAGE "port invalide : $WANT_PORT"
 case "$WANT_CHANNEL" in ''|stable|beta) ;; *) die $E_USAGE "canal invalide : $WANT_CHANNEL (stable ou beta)" ;; esac
 case "$INSTALLER_URL" in https://*) ;; *) die $E_USAGE "INSTALLER_URL doit être en https://" ;; esac
+if [ "$MODE" = accept ]; then
+  case "$ACCEPT_SHA" in *[!0-9a-f]*|"") die $E_USAGE "--accept-new-installer attend le SHA-256 (64 caractères hexadécimaux) du fichier relu" ;; esac
+  [ "${#ACCEPT_SHA}" = 64 ] || die $E_USAGE "--accept-new-installer attend un SHA-256 de 64 caractères"
+fi
+# Purge : on garde les 50 derniers journaux.
+ls -1t -- "$LOG_DIR"/maj-timon-*.log 2>/dev/null | tail -n +51 | while IFS= read -r old; do rm -f -- "$old"; done || true
 
 # --- Confirmation sur le terminal ---------------------------------------------
 confirm() { # confirm "question" "mot attendu"
@@ -232,6 +240,7 @@ do_accept() {
   [ -f "$CAND_INSTALLER" ] && [ ! -L "$CAND_INSTALLER" ] && path_is_root_safe "$CAND_INSTALLER" \
     || die $E_USAGE "aucun install.sh candidat ($CAND_INSTALLER) : lancez d'abord le script (par ex. --check) pour le télécharger."
   CSUM=$(sha256sum -- "$CAND_INSTALLER" | awk '{print $1}')
+  [ "$CSUM" = "$ACCEPT_SHA" ] || die $E_INSTALLER_NEW "le candidat actuel (SHA-256 $CSUM) n'est pas celui que vous avez indiqué ($ACCEPT_SHA) : il a changé depuis votre relecture. Relisez-le à nouveau."
   hr
   if [ -f "$REF_INSTALLER" ]; then
     say "Différences entre la référence actuelle et le candidat :"
@@ -680,7 +689,7 @@ if [ "$RUN_INSTALLER" = 1 ]; then   # ===== sections 6 et 7 =====
       fi
       say "Fichier enregistré pour relecture : $CAND_INSTALLER (SHA-256 $NEW_SUM)"
       say "Relisez-le (en particulier les clés publiques, la vérification de signature et les commandes root),"
-      say "puis enregistrez-le comme référence avec :  $SELF --accept-new-installer"
+      say "puis enregistrez-le comme référence avec :  $SELF --accept-new-installer $NEW_SUM"
       [ "$MODE" = check ] && { say ""; say "(--check : la suite du plan ne peut pas être simulée sans install.sh relu.)"; }
       exit $E_INSTALLER_NEW ;;
   esac
