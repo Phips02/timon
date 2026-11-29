@@ -426,6 +426,41 @@ detect() {
 info "Détection de l'installation Timon…"
 detect
 
+# Plusieurs unités pour un même compte et un même dossier de données (dès 0.1.12 : le navigateur
+# intégré a sa propre unité timon-browser-*, avec TIMON_HOME) : on demande à Timon laquelle est le
+# daemon (`timon service status --json`, ligne « unit : … »). Sans réponse claire : ambiguïté (code 5).
+dedupe_found() {
+  local cli f g a b c d key n main browser i line kept=()
+  cli=$(command -v timon 2>/dev/null) && cli=$(readlink -f -- "$cli") && path_is_root_safe "$cli" || return 0
+  for f in "${FOUND[@]}"; do
+    IFS='|' read -r a b c d <<<"$f"; key="$a|$d"; n=0
+    for g in "${FOUND[@]}"; do case "$g" in "$a|"*"|$d") n=$((n+1)) ;; esac; done
+    if [ "$n" -le 1 ]; then kept+=("$f"); continue; fi
+    set_target_user "$a"; T_DATA=$d
+    main= browser=
+    if ucmd svcstatus 60 -- "$cli" service status --json && jvalid "$RUN/svcstatus.out"; then
+      browser=$(jget "$RUN/svcstatus.out" .browserHost.unit)
+      i=0
+      while line=$(jget "$RUN/svcstatus.out" ".lines[$i]") && [ -n "$line" ]; do
+        case "$line" in unit*:*) main=$(printf '%s' "${line#*:}" | tr -d ' '); break ;; esac
+        i=$((i+1)); [ "$i" -lt 50 ] || break
+      done
+    fi
+    T_DATA=
+    case "$main" in ''|*.service) ;; *) main="$main.service" ;; esac
+    case "$browser" in ''|*.service) ;; *) browser="$browser.service" ;; esac
+    if [ -n "$main" ]; then
+      [ "$c" = "$main" ] && kept+=("$f")          # seule l'unité désignée comme daemon est gardée
+    elif [ -n "$browser" ] && [ "$c" = "$browser" ]; then
+      :                                            # unité du navigateur : écartée
+    else
+      kept+=("$f")                                 # pas de réponse : on garde, l'ambiguïté sera signalée
+    fi
+  done
+  FOUND=("${kept[@]}")
+}
+[ "${#FOUND[@]}" -le 1 ] || dedupe_found
+
 # Session : refus si le terminal ou la session de connexion appartiennent à un compte Timon
 # (ex. connexion SSH en tant que ce compte puis `su -`) : les confirmations passeraient par
 # un terminal que ce compte contrôle.
