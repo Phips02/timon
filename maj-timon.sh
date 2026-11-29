@@ -451,7 +451,7 @@ TB=$TIMON_CLI_REAL
 
 # --- 4. Fonctions d'état (commandes documentées, sous le compte Timon) --------
 read_status() { # -> $RUN/status.out validé ; variables ST_*
-  ucmd status 120 -- "$TB" update status || { show_err status; return 1; }
+  ucmd status 120 -- "$TB" update status || { [ "${STATUS_QUIET:-0}" = 1 ] || show_err status; return 1; }
   jvalid "$RUN/status.out" || { show_err status; die $E_INTERFACE "« timon update status » ne renvoie pas un objet JSON."; }
   ST_STATUS=$(jget "$RUN/status.out" .status)
   ST_DAEMON=$(jget "$RUN/status.out" .daemonVersion)
@@ -801,11 +801,13 @@ fi
 
 # --- 16. Approbation automatique ----------------------------------------------------
 RC_FINAL=$E_OK
+# Pendant le redémarrage du daemon, « no Timon daemon answers » est normal : pas affiché
+# (il reste dans le journal) ; la dernière erreur n'est montrée qu'en cas d'échec final.
 wait_status() { # attend que status quitte « applying » (max $1 s)
   local end=$(( $(date +%s) + $1 ))
   while :; do
-    if read_status; then [ "$ST_STATUS" != applying ] && return 0; fi
-    [ "$(date +%s)" -lt "$end" ] || return 1
+    if STATUS_QUIET=1 read_status; then [ "$ST_STATUS" != applying ] && return 0; fi
+    [ "$(date +%s)" -lt "$end" ] || { show_err status; return 1; }
     sleep 5
   done
 }
