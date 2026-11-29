@@ -1,0 +1,7 @@
+logs/
+tmp/
+paquets/
+.verrou
+install.sh.candidat
+install.sh.reference*
+maj-timon.conf
