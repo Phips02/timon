@@ -26,7 +26,7 @@ IFS=$' \t\n'
 unset CDPATH BASH_ENV ENV GLOBIGNORE 2>/dev/null || true
 cd /
 
-readonly SCRIPT_VERSION=2.1
+readonly SCRIPT_VERSION=2.2
 SELF=$(readlink -f -- "$0")
 BASE=$(dirname -- "$SELF")
 readonly SELF BASE
@@ -509,6 +509,16 @@ listening_ports() { # ports TCP en écoute des processus de l'unité (source noy
     done
   done | sort -un | tr '\n' ' ' | sed 's/ $//'
 }
+# Drop-ins locaux (ex. 50-umask.conf ajouté par l'admin) de l'unité Timon et de ses unités sœurs
+# (même identifiant : timon-browser-<id> dès 0.1.12). `timon update apply` réécrit les unités :
+# on vérifie après coup qu'aucun drop-in chargé avant ne manque. Sortie : un chemin par ligne.
+dropins() {
+  local pat=$T_UNIT id
+  id=${T_UNIT%.service}; id=${id##*-}
+  case "$id" in ''|*[!A-Za-z0-9]*) ;; *) case "$T_UNIT" in timon-*-"$id".service) pat="timon-*-$id.service" ;; esac ;; esac
+  ucmd dropins 30 -- systemctl --user show -p DropInPaths --value -- "$pat" || return 0
+  clean <"$RUN/dropins.out" | tr ' ' '\n' | grep '^/' | sort -u
+}
 app_port() { # port de l'app web selon `timon app status --json`
   ucmd appstatus 60 -- "$TB" app status --json || return 1
   jvalid "$RUN/appstatus.out" || return 1
@@ -557,6 +567,9 @@ PORTS_BEFORE=$(listening_ports || true)
 APP_PORT_BEFORE=$(app_port || true)
 case "$APP_PORT_BEFORE" in ''|*[!0-9]*) APP_PORT_BEFORE= ;; esac
 info "Ports en écoute de l'unité : ${PORTS_BEFORE:-aucun} — app web : ${APP_PORT_BEFORE:-inconnu}"
+DROPINS_BEFORE=$(dropins || true)
+info "Drop-ins locaux chargés : $(printf '%s\n' "$DROPINS_BEFORE" | grep -c '^/' || true)"
+printf '%s\n' "$DROPINS_BEFORE" | grep '^/' | sed 's/^/    /' >>"$LOG" || true
 EXPECTED_PORT=${WANT_PORT:-$APP_PORT_BEFORE}
 if [ -n "$WANT_PORT" ] && [ -n "$APP_PORT_BEFORE" ] && [ "$WANT_PORT" != "$APP_PORT_BEFORE" ]; then
   warn "port attendu $WANT_PORT mais l'app écoute aujourd'hui sur $APP_PORT_BEFORE : vérifiez le reverse proxy."
@@ -900,9 +913,24 @@ fi
 
 in_ports() { printf " %s " "$2" | grep -q " $1 "; }
 port_alert() { hr; say "!!! $1"; say "!!! Le reverse proxy doit être corrigé (ce script ne le modifie pas)."; hr; [ "$RC_FINAL" != 0 ] || RC_FINAL=$E_PORT; }
-MISSING_PORTS=
-for p in $PORTS_BEFORE; do in_ports "$p" "$PORTS_AFTER" || MISSING_PORTS="$MISSING_PORTS $p"; done
-MISSING_PORTS=${MISSING_PORTS# }
+# Ports pris dans la plage éphémère du noyau (listen(0) : port aléatoire à chaque démarrage, ex.
+# navigateur intégré) : leur changement est normal et n'est pas signalé, sauf s'il s'agit du port
+# attendu ou de celui de l'app web (contrôlés à part ci-dessous).
+EPH_LO=32768 EPH_HI=60999
+if read -r a b </proc/sys/net/ipv4/ip_local_port_range 2>/dev/null; then
+  case "$a$b" in ''|*[!0-9]*) ;; *) EPH_LO=$a EPH_HI=$b ;; esac
+fi
+MISSING_PORTS= DYN_PORTS_GONE=
+for p in $PORTS_BEFORE; do
+  in_ports "$p" "$PORTS_AFTER" && continue
+  if [ "$p" -ge "$EPH_LO" ] && [ "$p" -le "$EPH_HI" ] && [ "$p" != "$EXPECTED_PORT" ] && [ "$p" != "$APP_PORT_BEFORE" ]; then
+    DYN_PORTS_GONE="$DYN_PORTS_GONE $p"
+  else
+    MISSING_PORTS="$MISSING_PORTS $p"
+  fi
+done
+MISSING_PORTS=${MISSING_PORTS# } DYN_PORTS_GONE=${DYN_PORTS_GONE# }
+[ -z "$DYN_PORTS_GONE" ] || info "Ports dynamiques (plage éphémère $EPH_LO-$EPH_HI) disparus, changement normal ignoré : $DYN_PORTS_GONE"
 PORT_MSG="inchangé (app $APP_PORT_AFTER)"
 if [ -z "$APP_PORT_AFTER" ]; then
   PORT_MSG="INCONNU : l'app web ne répond pas"; [ "$RC_FINAL" != 0 ] || RC_FINAL=$E_POSTCHECK
@@ -920,6 +948,21 @@ elif [ -z "$EXPECTED_PORT" ] && [ -z "$APP_PORT_BEFORE" ]; then
   [ "$RC_FINAL" != 0 ] || RC_FINAL=$E_POSTCHECK
 fi
 
+DROPINS_AFTER=$(dropins || true) DROPINS_LOST= DROPINS_N=0
+while IFS= read -r f; do
+  [ -n "$f" ] || continue
+  DROPINS_N=$((DROPINS_N+1))
+  printf '%s\n' "$DROPINS_AFTER" | grep -qxF -- "$f" && continue
+  DROPINS_LOST="$DROPINS_LOST $f"
+  if [ -e "$f" ]; then warn "drop-in local plus chargé par systemd (fichier présent) : $f"
+  else warn "drop-in local SUPPRIMÉ par la mise à jour : $f"; fi
+done <<<"$DROPINS_BEFORE"
+if [ -n "$DROPINS_LOST" ]; then
+  DROPIN_MSG="PERDUS :$DROPINS_LOST"
+  [ "$RC_FINAL" != 0 ] || RC_FINAL=$E_POSTCHECK
+elif [ "$DROPINS_N" = 0 ]; then DROPIN_MSG="aucun"
+else DROPIN_MSG="$DROPINS_N conservé(s)"; fi
+
 hr
 say "RÉSUMÉ"
 say "  Compte / unité   : $T_USER (uid $T_UID) / $T_UNIT"
@@ -927,6 +970,7 @@ say "  Paquet           : $PKG_NAME $(dpkg-query -W -f='${Version}' "$PKG_NAME")
 say "  Daemon           : $ST_DAEMON (status $ST_STATUS, données ${ST_DATA:-?})"
 say "  timon doctor     : ok=$DOC_OK, bloquants=$DOC_BLOCKERS"
 say "  Port app web     : $PORT_MSG — ports de l'unité : ${PORTS_AFTER:-?}"
+say "  Drop-ins locaux  : $DROPIN_MSG"
 say "  Sauvegarde Timon : ${ST_BK_PATH:-?}"
 say "  Code de sortie   : $RC_FINAL"
 hr

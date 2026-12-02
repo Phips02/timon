@@ -31,6 +31,8 @@ Elles peuvent aussi aller dans `maj-timon.conf` (`TIMON_USER=…`, `TIMON_UNIT=�
 3. Télécharge le paquet, vérifie sa taille et son SHA-256, puis l'installe avec `apt-get`.
 4. Sous le compte Timon : `timon update apply`, puis `timon update approve` si Timon le demande (Timon sauvegarde les données avant).
 5. Contrôle la version, `timon doctor` et le port d'écoute (alerte si le reverse proxy doit être corrigé).
+   Les ports dynamiques (plage éphémère du noyau, ex. navigateur intégré qui change de port à chaque démarrage) ne déclenchent pas d'alerte.
+   Vérifie aussi que les drop-ins locaux des unités Timon (ex. `50-umask.conf`) sont toujours chargés après `timon update apply` (sinon code 16).
 
 Journal de chaque lancement : `logs/` (les 50 derniers sont gardés). Les sorties très longues de Timon y sont abrégées (200 lignes et 300 caractères par ligne au plus).
 
