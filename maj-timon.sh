@@ -26,7 +26,7 @@ IFS=$' \t\n'
 unset CDPATH BASH_ENV ENV GLOBIGNORE 2>/dev/null || true
 cd /
 
-readonly SCRIPT_VERSION=2.0
+readonly SCRIPT_VERSION=2.1
 SELF=$(readlink -f -- "$0")
 BASE=$(dirname -- "$SELF")
 readonly SELF BASE
@@ -185,6 +185,27 @@ trap 'exit 130' INT TERM HUP
 
 info "maj-timon.sh $SCRIPT_VERSION — mode : $MODE — hôte : $(hostname)"
 
+# --- Le script est-il à jour par rapport à son dépôt Git ? (avertissement seulement) --
+# Ne modifie rien (pas de pull) : signale un retard sur le dépôt ou des modifications locales.
+check_self_git() {
+  command -v git >/dev/null 2>&1 && [ -d "$BASE/.git" ] || return 0
+  local g=(git -C "$BASE" -c core.fsmonitor=false) up behind ahead
+  GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND='ssh -o BatchMode=yes -o ConnectTimeout=10' \
+    timeout -k 5 30 "${g[@]}" fetch --quiet </dev/null >/dev/null 2>&1 \
+    || { warn "dépôt du script : impossible de contacter le dépôt distant, version non vérifiée."; return 0; }
+  up=$("${g[@]}" rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>/dev/null) || { warn "dépôt du script : pas de branche distante suivie, version non vérifiée."; return 0; }
+  behind=$("${g[@]}" rev-list --count "HEAD..@{u}" 2>/dev/null || echo '?')
+  ahead=$("${g[@]}" rev-list --count "@{u}..HEAD" 2>/dev/null || echo '?')
+  if [ "$behind" != 0 ]; then
+    warn "le script a $behind commit(s) de retard sur $up : faites « git -C $BASE pull » puis relancez (on continue avec la version actuelle)."
+  fi
+  [ "$ahead" = 0 ] || warn "le script a $ahead commit(s) local(aux) non publié(s) sur $up."
+  [ -z "$("${g[@]}" status --porcelain --untracked-files=no 2>/dev/null)" ] \
+    || warn "le script a des modifications locales non enregistrées dans Git."
+  [ "$behind$ahead" != 00 ] || info "Script à jour par rapport à $up ($("${g[@]}" rev-parse --short HEAD))."
+}
+check_self_git
+
 # --- Configuration (KEY=VALUE, jamais « sourcée ») ------------------------------
 CONF_USER= CONF_UNIT= CONF_HOME= CONF_PORT= CONF_CHANNEL= CONF_MANIFEST_URL=
 if [ -e "$CONF_FILE" ]; then
@@ -297,9 +318,15 @@ ucmd() {
   local rc=0
   as_user "$to" "$@" >"$RUN/$name.out" 2>"$RUN/$name.err" || rc=$?
   { printf '[%s] (compte %s) %s -> code %s\n' "$(ts)" "$T_USER" "$*" "$rc"
-    clean <"$RUN/$name.out" | sed "s/^/    | /" | sed -n 1,400p
-    clean <"$RUN/$name.err" | sed "s/^/    ! /" | sed -n 1,100p; } >>"$LOG"
+    clean <"$RUN/$name.out" | log_trim 200 | sed "s/^/    | /"
+    clean <"$RUN/$name.err" | log_trim 100 | sed "s/^/    ! /"; } >>"$LOG"
   return "$rc"
+}
+# log_trim N : garde N lignes et coupe les lignes très longues (notes de version…) pour le journal.
+log_trim() {
+  awk -v max="$1" -v w=300 '
+    NR <= max { if (length($0) > w) $0 = substr($0, 1, w) " … [" length($0) " caractères, coupé]"; print }
+    END { if (NR > max) print "… [" NR - max " lignes de plus non journalisées]" }'
 }
 show_err() { cat -- "$RUN/$1.err" "$RUN/$1.out" 2>/dev/null | clean | sed "s/^/    /" | grep -v '^\s*$' | head -n 40 >&2 || true; }
 

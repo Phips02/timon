@@ -25,13 +25,14 @@ Elles peuvent aussi aller dans `maj-timon.conf` (`TIMON_USER=…`, `TIMON_UNIT=�
 
 ## Ce que fait le script
 
+0. Signale (sans rien bloquer ni modifier) si le script a du retard sur ce dépôt GitHub, des commits non publiés ou des modifications locales. Dans ce cas : `git -C /root/maj-timon pull`, puis relancer.
 1. Vérifie qu'aucune mission ne tourne et qu'il y a assez d'espace disque. Sinon, il s'arrête sans rien changer.
 2. Télécharge la liste officielle des versions et vérifie ses deux signatures (clés de l'éditeur Timon inscrites dans le script).
 3. Télécharge le paquet, vérifie sa taille et son SHA-256, puis l'installe avec `apt-get`.
 4. Sous le compte Timon : `timon update apply`, puis `timon update approve` si Timon le demande (Timon sauvegarde les données avant).
 5. Contrôle la version, `timon doctor` et le port d'écoute (alerte si le reverse proxy doit être corrigé).
 
-Journal de chaque lancement : `logs/` (les 50 derniers sont gardés).
+Journal de chaque lancement : `logs/` (les 50 derniers sont gardés). Les sorties très longues de Timon y sont abrégées (200 lignes et 300 caractères par ligne au plus).
 
 ## Codes de sortie
 
