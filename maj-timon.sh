@@ -4,9 +4,6 @@
 #
 # Copyright (C) 2026 Phips02 et les contributeurs de maj-timon
 # SPDX-License-Identifier: AGPL-3.0-only
-# Ce programme est un logiciel libre : vous pouvez le redistribuer et/ou le modifier
-# selon les termes de la GNU Affero General Public License version 3, publiée par la
-# Free Software Foundation. Il est distribué SANS AUCUNE GARANTIE. Voir le fichier LICENSE.
 #
 # Sécurité : le compte qui fait tourner Timon est considéré comme potentiellement
 # compromis. Root n'exécute rien qui vienne de ce compte (fichier, PATH, variable) ;

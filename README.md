@@ -25,18 +25,14 @@ Elles peuvent aussi aller dans `maj-timon.conf` (`TIMON_USER=…`, `TIMON_UNIT=�
 
 ## Ce que fait le script
 
-0. Met à jour le script lui-même depuis ce dépôt GitHub (`git fetch`, puis avance rapide uniquement) et se relance avec les mêmes options. Il ne le fait pas s'il y a des modifications locales ou des commits non publiés (simple avertissement), ni si la nouvelle version a une erreur de syntaxe (retour à l'ancienne). Dépôt injoignable : la version actuelle est utilisée.
-   **Désactiver** : `--no-self-update` pour un lancement, ou `SELF_UPDATE=0` dans `maj-timon.conf` pour toujours (le retard est alors seulement signalé).
-   **Sécurité** : chaque nouveau commit doit être **signé** par une clé autorisée, sinon la mise à jour est refusée (version actuelle utilisée). Pouvoir pousser sur le dépôt ne suffit donc pas. Voir « Commits signés » ci-dessous.
+0. Se met à jour depuis ce dépôt (commits signés uniquement) et se relance. Désactiver : `--no-self-update` ou `SELF_UPDATE=0` dans `maj-timon.conf`.
 1. Vérifie qu'aucune mission ne tourne et qu'il y a assez d'espace disque. Sinon, il s'arrête sans rien changer.
 2. Télécharge la liste officielle des versions et vérifie ses deux signatures (clés de l'éditeur Timon inscrites dans le script).
 3. Télécharge le paquet, vérifie sa taille et son SHA-256, puis l'installe avec `apt-get`.
 4. Sous le compte Timon : `timon update apply`, puis `timon update approve` si Timon le demande (Timon sauvegarde les données avant).
-5. Contrôle la version, `timon doctor` et le port d'écoute (alerte si le reverse proxy doit être corrigé).
-   Les ports dynamiques (plage éphémère du noyau, ex. navigateur intégré qui change de port à chaque démarrage) ne déclenchent pas d'alerte.
-   Vérifie aussi que les drop-ins locaux des unités Timon (ex. `50-umask.conf`) sont toujours chargés après `timon update apply` (sinon code 16).
+5. Contrôle la version, `timon doctor`, le port d'écoute et les drop-ins systemd locaux.
 
-Journal de chaque lancement : `logs/` (les 50 derniers sont gardés). Les sorties très longues de Timon y sont abrégées (200 lignes et 300 caractères par ligne au plus).
+Journal de chaque lancement : `logs/` (les 50 derniers sont gardés).
 
 ## Codes de sortie
 
@@ -65,35 +61,15 @@ Journal de chaque lancement : `logs/` (les 50 derniers sont gardés). Les sortie
 
 ## Commits signés
 
-Les clés autorisées sont inscrites dans le script (`GIT_SIGNERS`), rien à configurer sur les serveurs.
-Chaque commit est vérifié avec la liste de clés de **son commit parent** (le premier avec la version déjà installée), jamais avec celle qu'il apporte lui-même : une clé ne peut être ajoutée que par un commit signé avec une clé déjà autorisée.
-
-Clés autorisées :
+Le script n'accepte que les commits signés par une clé inscrite dans `GIT_SIGNERS`.
 
 | Clé | Empreinte |
 |---|---|
 | Principale | `SHA256:dmyuAn3F2ITL72P12kOH8Ugyd7J8UhuXHPO06XWqhfI` |
 | Secours | `SHA256:zVPs9juVyn5qktsdeYVpq/MQJvbd+EzyaUfB9sjHJJo` |
 
-Règles pour contribuer :
-
-- Signer **chaque** commit (clé SSH) :
-  ```sh
-  git config gpg.format ssh
-  git config user.signingkey /chemin/vers/cle.pub
-  git config commit.gpgsign true
-  ```
-- Historique **linéaire** uniquement (rebase, avance rapide) : un commit de fusion est refusé.
-  **Ne pas fusionner via l'interface web de GitHub** (commit signé par la clé de GitHub, refusé).
-- Ajouter ou retirer une clé : modifier `GIT_SIGNERS` dans un commit signé par une clé déjà autorisée.
-- Clé perdue ou volée : la retirer avec un commit signé par l'autre clé.
-- Le tout premier clone n'est pas vérifié (confiance initiale) ; toutes les mises à jour suivantes le sont.
-- Fork : remplacez `GIT_SIGNERS` par vos propres clés publiques.
+Pour contribuer : signer chaque commit (`git config gpg.format ssh`, `user.signingkey`, `commit.gpgsign true`), historique linéaire, pas de fusion via l'interface GitHub.
 
 ## Licence
 
-Copyright (C) 2026 Phips02 et les contributeurs de maj-timon.
-
-Distribué sous **GNU Affero General Public License v3.0** (`AGPL-3.0-only`), la même licence que [Timon](https://github.com/ai-timon/timon). Texte complet : [LICENSE](LICENSE).
-Ce script est fourni **sans aucune garantie** ; il s'exécute en root, relisez-le avant de l'utiliser.
-
+AGPL-3.0 — voir [LICENSE](LICENSE). Fourni sans garantie.
