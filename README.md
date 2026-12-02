@@ -70,10 +70,10 @@ Chaque commit est vérifié avec la liste de clés de **son commit parent** (le 
 
 Clés autorisées :
 
-| Usage | Empreinte |
+| Clé | Empreinte |
 |---|---|
-| Instances Claude (clé partagée) | `SHA256:dmyuAn3F2ITL72P12kOH8Ugyd7J8UhuXHPO06XWqhfI` |
-| Secours (hors ligne) | `SHA256:zVPs9juVyn5qktsdeYVpq/MQJvbd+EzyaUfB9sjHJJo` |
+| Principale | `SHA256:dmyuAn3F2ITL72P12kOH8Ugyd7J8UhuXHPO06XWqhfI` |
+| Secours | `SHA256:zVPs9juVyn5qktsdeYVpq/MQJvbd+EzyaUfB9sjHJJo` |
 
 Règles pour contribuer :
 
@@ -86,7 +86,7 @@ Règles pour contribuer :
 - Historique **linéaire** uniquement (rebase, avance rapide) : un commit de fusion est refusé.
   **Ne pas fusionner via l'interface web de GitHub** (commit signé par la clé de GitHub, refusé).
 - Ajouter ou retirer une clé : modifier `GIT_SIGNERS` dans un commit signé par une clé déjà autorisée.
-- Clé perdue ou volée : la retirer avec un commit signé par l'autre clé (la clé de secours sert à ça).
+- Clé perdue ou volée : la retirer avec un commit signé par l'autre clé.
 - Le tout premier clone n'est pas vérifié (confiance initiale) ; toutes les mises à jour suivantes le sont.
 - Fork : remplacez `GIT_SIGNERS` par vos propres clés publiques.
 
