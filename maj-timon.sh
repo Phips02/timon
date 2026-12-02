@@ -26,7 +26,7 @@ IFS=$' \t\n'
 unset CDPATH BASH_ENV ENV GLOBIGNORE 2>/dev/null || true
 cd /
 
-readonly SCRIPT_VERSION=2.3
+readonly SCRIPT_VERSION=2.4
 SELF=$(readlink -f -- "$0")
 BASE=$(dirname -- "$SELF")
 readonly SELF BASE
@@ -42,6 +42,15 @@ readonly LOG_KEEP=50
 # scripts/install.sh du dépôt ai-timon/timon). Si l'éditeur change de clé, le
 # script s'arrête (code 11) : mettre à jour ces lignes depuis install.sh officiel.
 readonly DEFAULT_MANIFEST_URL='https://timon-ai.com/.well-known/timon-releases-install.json'
+# Clés SSH autorisées à signer les commits de CE script (mise à jour automatique).
+# La vérification utilise TOUJOURS la liste de la version déjà installée (en mémoire),
+# jamais celle du commit téléchargé : changer cette liste exige un commit signé par une
+# clé déjà présente. Un fork remplace ces clés par les siennes. Liste vide = pas de
+# mise à jour automatique (jamais de mise à jour non vérifiée).
+readonly GIT_SIGNERS=(
+  'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMV9itTzUH2BgTI/IRuHEcwswrJVQg2T9AbqwIbXU8Ow signature maj-timon (Claude)'
+  'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKHG4Md4gaSEmYdW903o1SGH1f8uUY4XOhormZynDyT1 signature maj-timon (secours)'
+)
 readonly SIGNATURE_DOMAIN='timon-releases-v1'
 readonly RELEASE_KEY_ID='release-4253f18d5854243a'
 readonly RELEASE_PUBLIC_KEY='-----BEGIN PUBLIC KEY-----
@@ -177,8 +186,56 @@ flock -n 9 || die $E_LOCK "une autre instance de maj-timon.sh tourne déjà."
 # personnes / clés de confiance. Jamais bloquant : en cas de doute on garde la version actuelle.
 # Tout se passe dans cette fonction (déjà lue en entier par bash) jusqu'au exec.
 SELF_MSGS=()
+# verify_signed_commits SHA : chaque commit de HEAD..SHA (historique linéaire, du plus ancien
+# au plus récent) doit porter une signature SSH valide d'une clé autorisée PAR SON PARENT :
+# le 1er commit est vérifié avec GIT_SIGNERS de la version installée (en mémoire), les
+# suivants avec la liste lue dans le commit précédent, lui-même déjà vérifié. Une clé
+# n'entre donc dans la liste que par un commit signé avec une clé déjà présente.
+# git : verify-commit OK ET statut %G? = G (U = clé inconnue, N = non signé).
+signers_file() { # REV FICHIER : écrit allowed_signers ; REV vide = liste en mémoire
+  local k keys
+  if [ -z "$1" ]; then keys=$(printf '%s\n' "${GIT_SIGNERS[@]}")
+  else
+    keys=$("${g[@]}" show "$1:$SELF_REL" 2>/dev/null \
+      | awk '/^readonly GIT_SIGNERS=\($/ {f=1; next} f && /^\)/ {exit} f' \
+      | sed -n "s/^ *'\(\(ssh-ed25519\|sk-ssh-ed25519@openssh\.com\|ecdsa-sha2-nistp256\) [A-Za-z0-9+\/]*=* *[^'\\\$\`]*\)' *\$/\1/p")
+  fi
+  : >"$2"
+  while IFS= read -r k; do [ -n "$k" ] && printf '* namespaces="git" %s\n' "$k" >>"$2"; done <<<"$keys"
+  [ -s "$2" ]
+}
+verify_signed_commits() {
+  local g=(git -C "$BASE" -c core.fsmonitor=false -c core.hooksPath=/dev/null) f c st n=0 bad= prev=
+  SELF_REL=$(basename -- "$SELF")
+  command -v ssh-keygen >/dev/null 2>&1 \
+    || { SELF_MSGS+=("W:ssh-keygen absent : signatures des commits invérifiables, version actuelle utilisée."); return 1; }
+  if [ "$("${g[@]}" rev-list --count "HEAD..$1" 2>/dev/null)" != "$("${g[@]}" rev-list --count --first-parent "HEAD..$1" 2>/dev/null)" ]; then
+    SELF_MSGS+=("W:mise à jour du script REFUSÉE : historique non linéaire (commit de fusion). Version actuelle utilisée."); return 1
+  fi
+  f=$(mktemp "$TMP_ROOT/allowed_signers.XXXXXXXX") \
+    || { SELF_MSGS+=("W:fichier temporaire impossible : version actuelle utilisée."); return 1; }
+  g+=(-c gpg.format=ssh -c gpg.ssh.allowedSignersFile="$f")
+  while read -r c; do
+    [ -n "$c" ] || continue
+    n=$((n+1))
+    if ! signers_file "$prev" "$f"; then
+      bad="${prev:-version installée} : aucune clé de signature inscrite"; break
+    fi
+    st=$("${g[@]}" log -1 --format=%G? "$c" 2>/dev/null || echo E)
+    if [ "$st" != G ] || ! "${g[@]}" verify-commit "$c" </dev/null >/dev/null 2>&1; then
+      bad="$("${g[@]}" log -1 --format='%h (%an, %s)' "$c" 2>/dev/null | clean) [statut $st]"; break
+    fi
+    prev=$c
+  done < <("${g[@]}" rev-list --reverse "HEAD..$1" 2>/dev/null || echo "?")
+  rm -f -- "$f"
+  if [ -n "$bad" ] || [ "$n" = 0 ]; then
+    SELF_MSGS+=("W:mise à jour du script REFUSÉE : commit non signé par une clé autorisée : ${bad:-liste des commits illisible}. Version actuelle utilisée.")
+    return 1
+  fi
+  return 0
+}
 self_update() {
-  local g=(git -C "$BASE" -c core.fsmonitor=false -c core.hooksPath=/dev/null) up behind ahead old new
+  local g=(git -C "$BASE" -c core.fsmonitor=false -c core.hooksPath=/dev/null) up behind ahead old new target
   [ -z "${MAJ_TIMON_SELF_UPDATED:-}" ] || return 0          # déjà relancé une fois
   command -v git >/dev/null 2>&1 && [ -d "$BASE/.git" ] || return 0
   GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND='ssh -o BatchMode=yes -o ConnectTimeout=10' \
@@ -186,8 +243,11 @@ self_update() {
     || { SELF_MSGS+=("W:dépôt du script : dépôt distant injoignable, version actuelle utilisée."); return 0; }
   up=$("${g[@]}" rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>/dev/null) \
     || { SELF_MSGS+=("W:dépôt du script : pas de branche distante suivie, version non vérifiée."); return 0; }
-  behind=$("${g[@]}" rev-list --count "HEAD..@{u}" 2>/dev/null || echo '?')
-  ahead=$("${g[@]}" rev-list --count "@{u}..HEAD" 2>/dev/null || echo '?')
+  # SHA exact de la branche distante : c'est lui (et rien d'autre) qui est vérifié puis fusionné.
+  target=$("${g[@]}" rev-parse --verify --quiet '@{u}^{commit}' 2>/dev/null) \
+    || { SELF_MSGS+=("W:dépôt du script : branche distante illisible, version actuelle utilisée."); return 0; }
+  behind=$("${g[@]}" rev-list --count "HEAD..$target" 2>/dev/null || echo '?')
+  ahead=$("${g[@]}" rev-list --count "$target..HEAD" 2>/dev/null || echo '?')
   old=$("${g[@]}" rev-parse --short HEAD 2>/dev/null || echo '?')
   if [ -n "$("${g[@]}" status --porcelain --untracked-files=no 2>/dev/null)" ]; then
     SELF_MSGS+=("W:le script a des modifications locales non enregistrées dans Git : pas de mise à jour automatique.")
@@ -203,7 +263,8 @@ self_update() {
     return 0
   fi
   [ "$SELF_UPDATE" = 1 ] || { SELF_MSGS+=("W:le script a $behind commit(s) de retard sur $up (mise à jour automatique désactivée : version actuelle utilisée)."); return 0; }
-  if ! "${g[@]}" merge --ff-only --quiet "$up" </dev/null >/dev/null 2>&1; then
+  verify_signed_commits "$target" || return 0
+  if ! "${g[@]}" merge --ff-only --quiet "$target" </dev/null >/dev/null 2>&1; then
     SELF_MSGS+=("W:mise à jour du script impossible (git merge --ff-only) : version actuelle utilisée.")
     return 0
   fi
@@ -213,7 +274,7 @@ self_update() {
     SELF_MSGS+=("W:la nouvelle version du script ($new) est invalide : retour à $old.")
     return 0
   fi
-  say "[$(ts)] Script mis à jour ($old -> $new, $behind commit(s)) : relance…"
+  say "[$(ts)] Script mis à jour ($old -> $new, $behind commit(s), signatures vérifiées) : relance…"
   exec 9>&-
   exec /usr/bin/env -i MAJ_TIMON_CLEAN_ENV=1 MAJ_TIMON_SELF_UPDATED="$old..$new" \
     PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root USER=root LOGNAME=root \
