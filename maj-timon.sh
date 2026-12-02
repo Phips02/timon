@@ -54,7 +54,7 @@ readonly DEFAULT_MANIFEST_URL='https://timon-ai.com/.well-known/timon-releases-i
 # clé déjà présente. Un fork remplace ces clés par les siennes. Liste vide = pas de
 # mise à jour automatique (jamais de mise à jour non vérifiée).
 readonly GIT_SIGNERS=(
-  'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMV9itTzUH2BgTI/IRuHEcwswrJVQg2T9AbqwIbXU8Ow signature maj-timon (Claude)'
+  'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMV9itTzUH2BgTI/IRuHEcwswrJVQg2T9AbqwIbXU8Ow signature maj-timon (principale)'
   'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKHG4Md4gaSEmYdW903o1SGH1f8uUY4XOhormZynDyT1 signature maj-timon (secours)'
 )
 readonly SIGNATURE_DOMAIN='timon-releases-v1'
