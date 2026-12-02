@@ -90,3 +90,10 @@ Règles pour contribuer :
 - Le tout premier clone n'est pas vérifié (confiance initiale) ; toutes les mises à jour suivantes le sont.
 - Fork : remplacez `GIT_SIGNERS` par vos propres clés publiques.
 
+## Licence
+
+Copyright (C) 2026 Phips02 et les contributeurs de maj-timon.
+
+Distribué sous **GNU Affero General Public License v3.0** (`AGPL-3.0-only`), la même licence que [Timon](https://github.com/ai-timon/timon). Texte complet : [LICENSE](LICENSE).
+Ce script est fourni **sans aucune garantie** ; il s'exécute en root, relisez-le avant de l'utiliser.
+
