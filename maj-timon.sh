@@ -26,7 +26,7 @@ IFS=$' \t\n'
 unset CDPATH BASH_ENV ENV GLOBIGNORE 2>/dev/null || true
 cd /
 
-readonly SCRIPT_VERSION=2.2
+readonly SCRIPT_VERSION=2.3
 SELF=$(readlink -f -- "$0")
 BASE=$(dirname -- "$SELF")
 readonly SELF BASE
@@ -102,6 +102,7 @@ Options (priorité sur maj-timon.conf) :
   --port N                port attendu par le reverse proxy (sinon : port actuel de l'app web)
   --channel stable|beta   canal (sinon : celui du daemon)
   --force-missions        continuer même si des missions tournent (elles seront coupées)
+  --no-self-update        ne pas mettre à jour le script depuis son dépôt Git au lancement
   -h, --help              cette aide
 
 Codes de sortie : voir README.md.
@@ -109,7 +110,9 @@ EOF
 }
 
 # --- Options -------------------------------------------------------------------
+ORIG_ARGS=("$@")
 MODE=normal
+SELF_UPDATE=1
 OPT_USER= OPT_UNIT= OPT_HOME= OPT_PORT= OPT_CHANNEL= FORCE_MISSIONS=0
 need_arg() { [ $# -ge 2 ] && [ -n "$2" ] || { usage >&2; die $E_USAGE "l'option $1 attend une valeur"; }; }
 set_mode() { [ "$MODE" = normal ] || die $E_USAGE "un seul mode à la fois (--check ou --dry-run)"; MODE=$1; }
@@ -128,6 +131,7 @@ while [ $# -gt 0 ]; do
     --channel) need_arg "$@"; OPT_CHANNEL=$2; shift ;;
     --channel=*) OPT_CHANNEL=${1#*=} ;;
     --force-missions) FORCE_MISSIONS=1 ;;
+    --no-self-update) SELF_UPDATE=0 ;;
     -h|--help) usage; exit 0 ;;
     *) usage >&2; die $E_USAGE "option inconnue : $1" ;;
   esac
@@ -167,6 +171,62 @@ chmod 700 "$LOG_DIR" "$TMP_ROOT" "$PKG_DIR"
 # --- Verrou + journal ----------------------------------------------------------
 exec 9>"$BASE/.verrou"
 flock -n 9 || die $E_LOCK "une autre instance de maj-timon.sh tourne déjà."
+
+# --- Mise à jour du script depuis son dépôt Git (avance rapide uniquement) ------
+# Le dépôt devient une source de code exécuté en root : n'y donner l'écriture qu'à des
+# personnes / clés de confiance. Jamais bloquant : en cas de doute on garde la version actuelle.
+# Tout se passe dans cette fonction (déjà lue en entier par bash) jusqu'au exec.
+SELF_MSGS=()
+self_update() {
+  local g=(git -C "$BASE" -c core.fsmonitor=false -c core.hooksPath=/dev/null) up behind ahead old new
+  [ -z "${MAJ_TIMON_SELF_UPDATED:-}" ] || return 0          # déjà relancé une fois
+  command -v git >/dev/null 2>&1 && [ -d "$BASE/.git" ] || return 0
+  GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND='ssh -o BatchMode=yes -o ConnectTimeout=10' \
+    timeout -k 5 30 "${g[@]}" fetch --quiet </dev/null >/dev/null 2>&1 \
+    || { SELF_MSGS+=("W:dépôt du script : dépôt distant injoignable, version actuelle utilisée."); return 0; }
+  up=$("${g[@]}" rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>/dev/null) \
+    || { SELF_MSGS+=("W:dépôt du script : pas de branche distante suivie, version non vérifiée."); return 0; }
+  behind=$("${g[@]}" rev-list --count "HEAD..@{u}" 2>/dev/null || echo '?')
+  ahead=$("${g[@]}" rev-list --count "@{u}..HEAD" 2>/dev/null || echo '?')
+  old=$("${g[@]}" rev-parse --short HEAD 2>/dev/null || echo '?')
+  if [ -n "$("${g[@]}" status --porcelain --untracked-files=no 2>/dev/null)" ]; then
+    SELF_MSGS+=("W:le script a des modifications locales non enregistrées dans Git : pas de mise à jour automatique.")
+    [ "$behind" = 0 ] || SELF_MSGS+=("W:le script a $behind commit(s) de retard sur $up (version actuelle utilisée).")
+    return 0
+  fi
+  if [ "$ahead" != 0 ]; then
+    SELF_MSGS+=("W:le script a $ahead commit(s) local(aux) non publié(s) sur $up : pas de mise à jour automatique.")
+    return 0
+  fi
+  if [ "$behind" = 0 ]; then
+    SELF_MSGS+=("I:Script à jour par rapport à $up ($old).")
+    return 0
+  fi
+  [ "$SELF_UPDATE" = 1 ] || { SELF_MSGS+=("W:le script a $behind commit(s) de retard sur $up (mise à jour automatique désactivée : version actuelle utilisée)."); return 0; }
+  if ! "${g[@]}" merge --ff-only --quiet "$up" </dev/null >/dev/null 2>&1; then
+    SELF_MSGS+=("W:mise à jour du script impossible (git merge --ff-only) : version actuelle utilisée.")
+    return 0
+  fi
+  new=$("${g[@]}" rev-parse --short HEAD)
+  if ! bash -n -- "$SELF" 2>/dev/null || ! path_is_root_safe "$SELF"; then
+    "${g[@]}" reset --quiet --hard "$old" >/dev/null 2>&1 || true
+    SELF_MSGS+=("W:la nouvelle version du script ($new) est invalide : retour à $old.")
+    return 0
+  fi
+  say "[$(ts)] Script mis à jour ($old -> $new, $behind commit(s)) : relance…"
+  exec 9>&-
+  exec /usr/bin/env -i MAJ_TIMON_CLEAN_ENV=1 MAJ_TIMON_SELF_UPDATED="$old..$new" \
+    PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root USER=root LOGNAME=root \
+    LANG=C.UTF-8 LC_ALL=C.UTF-8 TERM="${TERM:-dumb}" \
+    /bin/bash --noprofile --norc -- "$SELF" "${ORIG_ARGS[@]}"
+}
+# Réglage permanent : SELF_UPDATE=0 dans maj-timon.conf (lu ici car le reste de la
+# configuration est lu plus loin). --no-self-update fait la même chose pour un lancement.
+if [ "$SELF_UPDATE" = 1 ] && [ -f "$CONF_FILE" ] && path_is_root_safe "$CONF_FILE"; then
+  su_val=$(sed -n 's/^SELF_UPDATE=//p' "$CONF_FILE" | tail -n 1 | tr -d "\r\"' ")
+  case "$su_val" in 0|non|no|false) SELF_UPDATE=0 ;; esac
+fi
+self_update
 LOG=$(mktemp --suffix=.log "$LOG_DIR/maj-timon-$(date +%Y%m%d-%H%M%S)-$MODE-XXXXXX")
 chmod 600 "$LOG"
 # tee ignore SIGHUP/SIGPIPE : une coupure SSH ne doit pas tuer apt par SIGPIPE.
@@ -185,26 +245,14 @@ trap 'exit 130' INT TERM HUP
 
 info "maj-timon.sh $SCRIPT_VERSION — mode : $MODE — hôte : $(hostname)"
 
-# --- Le script est-il à jour par rapport à son dépôt Git ? (avertissement seulement) --
-# Ne modifie rien (pas de pull) : signale un retard sur le dépôt ou des modifications locales.
-check_self_git() {
-  command -v git >/dev/null 2>&1 && [ -d "$BASE/.git" ] || return 0
-  local g=(git -C "$BASE" -c core.fsmonitor=false) up behind ahead
-  GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND='ssh -o BatchMode=yes -o ConnectTimeout=10' \
-    timeout -k 5 30 "${g[@]}" fetch --quiet </dev/null >/dev/null 2>&1 \
-    || { warn "dépôt du script : impossible de contacter le dépôt distant, version non vérifiée."; return 0; }
-  up=$("${g[@]}" rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>/dev/null) || { warn "dépôt du script : pas de branche distante suivie, version non vérifiée."; return 0; }
-  behind=$("${g[@]}" rev-list --count "HEAD..@{u}" 2>/dev/null || echo '?')
-  ahead=$("${g[@]}" rev-list --count "@{u}..HEAD" 2>/dev/null || echo '?')
-  if [ "$behind" != 0 ]; then
-    warn "le script a $behind commit(s) de retard sur $up : faites « git -C $BASE pull » puis relancez (on continue avec la version actuelle)."
-  fi
-  [ "$ahead" = 0 ] || warn "le script a $ahead commit(s) local(aux) non publié(s) sur $up."
-  [ -z "$("${g[@]}" status --porcelain --untracked-files=no 2>/dev/null)" ] \
-    || warn "le script a des modifications locales non enregistrées dans Git."
-  [ "$behind$ahead" != 00 ] || info "Script à jour par rapport à $up ($("${g[@]}" rev-parse --short HEAD))."
-}
-check_self_git
+# Messages de la mise à jour du script (émise avant l'ouverture du journal).
+for m in "${SELF_MSGS[@]}"; do
+  case "$m" in W:*) warn "${m#W:}" ;; *) info "${m#I:}" ;; esac
+done
+if [ -n "${MAJ_TIMON_SELF_UPDATED:-}" ]; then
+  info "Script mis à jour depuis son dépôt Git ($MAJ_TIMON_SELF_UPDATED) puis relancé. Commits appliqués :"
+  git -C "$BASE" log --format='    %h %ad %an : %s' --date=short "${MAJ_TIMON_SELF_UPDATED%%..*}..${MAJ_TIMON_SELF_UPDATED##*..}" 2>/dev/null | clean || true
+fi
 
 # --- Configuration (KEY=VALUE, jamais « sourcée ») ------------------------------
 CONF_USER= CONF_UNIT= CONF_HOME= CONF_PORT= CONF_CHANNEL= CONF_MANIFEST_URL=
@@ -224,6 +272,7 @@ if [ -e "$CONF_FILE" ]; then
       EXPECTED_PORT) CONF_PORT=$val ;;
       CHANNEL) CONF_CHANNEL=$val ;;
       MANIFEST_URL) CONF_MANIFEST_URL=$val ;;
+      SELF_UPDATE) case "$val" in 0|1|non|oui|no|yes|false|true) ;; *) die $E_ENV "SELF_UPDATE doit valoir 0 ou 1 dans $CONF_FILE" ;; esac ;;
       *) die $E_ENV "clé inconnue dans $CONF_FILE : $key" ;;
     esac
   done <"$CONF_FILE"

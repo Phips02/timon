@@ -20,12 +20,14 @@ En root (de préférence dans `tmux`, et après un snapshot de la VM si vous le 
 /root/maj-timon/maj-timon.sh --dry-run  # simule tout, n'installe rien
 ```
 
-Options (rarement utiles) : `--user`, `--unit`, `--home`, `--port`, `--channel stable|beta`, `--force-missions`.
-Elles peuvent aussi aller dans `maj-timon.conf` (`TIMON_USER=…`, `TIMON_UNIT=…`, `TIMON_HOME=…`, `EXPECTED_PORT=…`, `CHANNEL=…`).
+Options (rarement utiles) : `--user`, `--unit`, `--home`, `--port`, `--channel stable|beta`, `--force-missions`, `--no-self-update`.
+Elles peuvent aussi aller dans `maj-timon.conf` (`TIMON_USER=…`, `TIMON_UNIT=…`, `TIMON_HOME=…`, `EXPECTED_PORT=…`, `CHANNEL=…`, `SELF_UPDATE=0`).
 
 ## Ce que fait le script
 
-0. Signale (sans rien bloquer ni modifier) si le script a du retard sur ce dépôt GitHub, des commits non publiés ou des modifications locales. Dans ce cas : `git -C /root/maj-timon pull`, puis relancer.
+0. Met à jour le script lui-même depuis ce dépôt GitHub (`git fetch`, puis avance rapide uniquement) et se relance avec les mêmes options. Il ne le fait pas s'il y a des modifications locales ou des commits non publiés (simple avertissement), ni si la nouvelle version a une erreur de syntaxe (retour à l'ancienne). Dépôt injoignable : la version actuelle est utilisée.
+   **Désactiver** : `--no-self-update` pour un lancement, ou `SELF_UPDATE=0` dans `maj-timon.conf` pour toujours (le retard est alors seulement signalé).
+   **Sécurité** : toute personne pouvant pousser sur ce dépôt peut faire exécuter du code en root sur les serveurs qui l'utilisent. Limitez l'accès en écriture.
 1. Vérifie qu'aucune mission ne tourne et qu'il y a assez d'espace disque. Sinon, il s'arrête sans rien changer.
 2. Télécharge la liste officielle des versions et vérifie ses deux signatures (clés de l'éditeur Timon inscrites dans le script).
 3. Télécharge le paquet, vérifie sa taille et son SHA-256, puis l'installe avec `apt-get`.
