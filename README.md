@@ -20,8 +20,20 @@ En root (de préférence dans `tmux`, et après un snapshot de la VM si vous le 
 /root/maj-timon/maj-timon.sh --dry-run  # simule tout, n'installe rien
 ```
 
-Options (rarement utiles) : `--user`, `--unit`, `--home`, `--port`, `--channel stable|beta`, `--force-missions`, `--no-self-update`.
-Elles peuvent aussi aller dans `maj-timon.conf` (`TIMON_USER=…`, `TIMON_UNIT=…`, `TIMON_HOME=…`, `EXPECTED_PORT=…`, `CHANNEL=…`, `SELF_UPDATE=0`).
+Options (rarement utiles) : `--user`, `--unit`, `--home`, `--port`, `--channel stable|beta`, `--force-missions`, `--allow-destructive`, `--no-self-update`.
+Elles peuvent aussi aller dans `maj-timon.conf` (`TIMON_USER=…`, `TIMON_UNIT=…`, `TIMON_HOME=…`, `EXPECTED_PORT=…`, `CHANNEL=…`, `ALLOW_DESTRUCTIVE=1`, `SELF_UPDATE=0`).
+
+Conseillé : fixer `TIMON_USER` et `EXPECTED_PORT` dans `maj-timon.conf` (détection non ambiguë, port contrôlé même lors d'une reprise).
+
+Contrôle facultatif de bout en bout par le reverse proxy, en fin de mise à jour (jamais bloquant, code 16 en cas d'échec) :
+
+```sh
+PROXY_URL=https://timon.example.org/
+PROXY_IP=192.168.1.10                     # si le nom ne pointe pas vers le proxy depuis la VM
+PROXY_CACERT=/root/caddy-root-ca.crt      # CA locale (Caddy « tls internal »), fichier root non modifiable par d'autres
+```
+
+Tout code HTTP 1xx-4xx compte comme une réponse (une redirection vers la connexion est normale) ; 5xx ou pas de réponse = échec.
 
 ## Ce que fait le script
 
@@ -29,8 +41,8 @@ Elles peuvent aussi aller dans `maj-timon.conf` (`TIMON_USER=…`, `TIMON_UNIT=�
 1. Vérifie qu'aucune mission ne tourne et qu'il y a assez d'espace disque. Sinon, il s'arrête sans rien changer.
 2. Télécharge la liste officielle des versions et vérifie ses deux signatures (clés de l'éditeur Timon inscrites dans le script).
 3. Télécharge le paquet, vérifie sa taille et son SHA-256, puis l'installe avec `apt-get`.
-4. Sous le compte Timon : `timon update apply`, puis `timon update approve` si Timon le demande (Timon sauvegarde les données avant).
-5. Contrôle la version, `timon doctor`, le port d'écoute et les drop-ins systemd locaux.
+4. Sous le compte Timon : `timon update apply`, puis `timon update approve` si Timon le demande (Timon sauvegarde les données avant). Si Timon annonce une migration **destructrice**, le script n'approuve pas et s'arrête (code 18) : relire la liste, puis relancer avec `--allow-destructive`. Dès l'installation, une coupure SSH n'interrompt plus le script.
+5. Contrôle la version, `timon doctor`, le port d'écoute, l'absence de nouvelle écoute hors loopback, le reverse proxy (si `PROXY_URL`) et les drop-ins systemd locaux.
 
 Journal de chaque lancement : `logs/` (les 50 derniers sont gardés).
 
@@ -54,7 +66,9 @@ Journal de chaque lancement : `logs/` (les 50 derniers sont gardés).
 | 14 | échec de `timon update apply` (Timon remet l'ancienne version) |
 | 15 | échec de l'approbation ou de la migration |
 | 16 | mise à jour faite, mais une vérification finale a échoué |
-| 17 | mise à jour faite, mais **le port a changé** : corriger le reverse proxy |
+| 17 | mise à jour faite, mais **le port a changé** (corriger le reverse proxy) ou Timon **écoute hors loopback** |
+| 18 | migration destructrice annoncée : non approuvée, Timon attend (`--allow-destructive` après relecture) |
+| 19 | Timon traité sans erreur, mais **le script n'a pas pu se mettre à jour** (dépôt injoignable, commit refusé…) |
 | 21 | déjà en cours |
 | 30 | `--check` : une mise à jour est disponible |
 | 130 | interrompu (Ctrl-C, coupure) |
