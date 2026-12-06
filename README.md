@@ -1,6 +1,6 @@
 # maj-timon
 
-Met à jour Timon (paquet `.deb` + service systemd utilisateur) depuis root, **sans aucune question**.
+Met à jour Timon (paquet `.deb` + service systemd utilisateur) depuis root, **sans aucune question** (une seule exception : migration destructrice, voir le code 18).
 Le compte, l'unité, le dossier de données, les ports et la version sont détectés automatiquement.
 
 ## Installation
@@ -71,7 +71,28 @@ Journal de chaque lancement : `logs/` (les 50 derniers sont gardés).
 | 19 | Timon traité sans erreur, mais **le script n'a pas pu se mettre à jour** (dépôt injoignable, commit refusé…) |
 | 21 | déjà en cours |
 | 30 | `--check` : une mise à jour est disponible |
-| 130 | interrompu (Ctrl-C, coupure) |
+| 130 | interrompu (Ctrl-C ; coupure SSH seulement avant l'installation) |
+
+### Code 18 : migration destructrice
+
+Une nouvelle version de Timon peut annoncer des migrations **destructrices** de ses données (suppression
+de tables ou de colonnes, conversion sans retour…). Le script en affiche la liste et **n'approuve pas** à
+votre place.
+
+Pourquoi la page web est alors inaccessible : à ce stade, le nouveau paquet est installé et
+`timon update apply` a déjà basculé le service sur la nouvelle version. Mais les données sont encore au
+format de l'ancienne version. Timon reste donc en état « en attente d'approbation » (`pending`) et ne
+sert pas l'app web : il ne peut ni travailler sur des données qu'il n'a pas migrées, ni migrer sans
+accord. Rien n'est perdu : les données n'ont pas été touchées.
+
+Pour en sortir :
+
+1. Lire la liste des migrations, dans le journal (`logs/`) ou avec `timon update status` sous le compte Timon.
+2. Si c'est acceptable, relancer `maj-timon.sh --allow-destructive`. Il reprend directement à l'approbation,
+   et Timon sauvegarde ses données avant de migrer.
+3. Sinon, ne rien approuver et demander conseil à l'éditeur. Timon reste hors service en attendant.
+
+Pour approuver d'office (déconseillé) : `ALLOW_DESTRUCTIVE=1` dans `maj-timon.conf`.
 
 ## Commits signés
 
